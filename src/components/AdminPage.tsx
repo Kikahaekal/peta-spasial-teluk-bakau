@@ -271,9 +271,6 @@ export function AdminPage() {
           >
             {checkingSession ? 'Memeriksa sesi...' : busy ? 'Memproses...' : 'Masuk'}
           </button>
-          <p className="text-xs leading-relaxed text-[#718783]">
-            Akun harus memiliki role <code>admin</code> pada Supabase App Metadata.
-          </p>
         </form>
       </main>
     )
