@@ -2,12 +2,59 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import type { Feature, Geometry } from 'geojson'
 import { GeoJSON, MapContainer, TileLayer, useMap } from 'react-leaflet'
-import { LAYER_COLORS } from '../data/layers'
-import type { GeoRecord } from '../types/geo'
+import { getGeoDataName, LAYER_COLORS } from '../data/layers'
+import type { GeoData, GeoRecord } from '../types/geo'
 import { Icon } from './Icon'
+
+type Subcategory = {
+  field: string
+  label: string
+  options: { value: string; count: number }[]
+}
+
+const SUBCATEGORY_FIELDS = [
+  { field: 'Alat_Tangk', label: 'Alat tangkap' },
+  { field: 'Kelas', label: 'Jenis fasilitas' },
+  { field: 'REMARK', label: 'Jenis jalan' },
+]
 
 function formatNumber(value: number) {
   return new Intl.NumberFormat('id-ID').format(value)
+}
+
+function getSubcategory(geojson: GeoData): Subcategory | null {
+  for (const { field, label } of SUBCATEGORY_FIELDS) {
+    const counts = new Map<string, number>()
+    for (const feature of geojson.features) {
+      const value = feature.properties?.[field]
+      if (typeof value !== 'string' && typeof value !== 'number') continue
+      const name = String(value).trim()
+      if (name) counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+
+    if (counts.size > 1) {
+      return {
+        field,
+        label,
+        options: [...counts.entries()]
+          .map(([value, count]) => ({ value, count }))
+          .sort((left, right) => left.value.localeCompare(right.value, 'id')),
+      }
+    }
+  }
+  return null
+}
+
+function getVisibleFeatures(geojson: GeoData, selectedValues?: string[]) {
+  if (selectedValues === undefined) return geojson.features
+  const subcategory = getSubcategory(geojson)
+  if (!subcategory) return geojson.features
+
+  const selected = new Set(selectedValues)
+  return geojson.features.filter((feature) => {
+    const value = feature.properties?.[subcategory.field]
+    return value !== undefined && value !== null && selected.has(String(value).trim())
+  })
 }
 
 function escapeHtml(value: string) {
@@ -90,17 +137,19 @@ function MapEffects({ data }: { data: GeoRecord[] }) {
 
 export function MapPage({ data, error }: { data: GeoRecord[]; error: string | null }) {
   const [visibleIds, setVisibleIds] = useState<string[] | null>(null)
+  const [visibleSubcategories, setVisibleSubcategories] = useState<Record<string, string[]>>({})
+  const [expandedLayers, setExpandedLayers] = useState<string[]>([])
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const mapRef = useRef<L.Map | null>(null)
   const allIds = useMemo(() => data.map(({ filename }) => filename), [data])
   const visibleCount = useMemo(
     () => data.reduce(
       (total, record) => visibleIds === null || visibleIds.includes(record.filename)
-        ? total + record.geojson.features.length
+        ? total + getVisibleFeatures(record.geojson, visibleSubcategories[record.filename]).length
         : total,
       0,
     ),
-    [data, visibleIds],
+    [data, visibleIds, visibleSubcategories],
   )
 
   const toggleLayer = (filename: string) => {
@@ -112,7 +161,34 @@ export function MapPage({ data, error }: { data: GeoRecord[]; error: string | nu
     })
   }
 
-  const allVisible = visibleIds === null || visibleIds.length === allIds.length
+  const toggleSubcategory = (filename: string, value: string, allValues: string[]) => {
+    setVisibleSubcategories((current) => {
+      const selected = current[filename] ?? allValues
+      const next = selected.includes(value)
+        ? selected.filter((item) => item !== value)
+        : [...selected, value]
+      const updated = { ...current }
+      if (next.length === allValues.length) delete updated[filename]
+      else updated[filename] = next
+      return updated
+    })
+  }
+
+  const toggleExpanded = (filename: string) => {
+    setExpandedLayers((current) =>
+      current.includes(filename)
+        ? current.filter((item) => item !== filename)
+        : [...current, filename],
+    )
+  }
+
+  const allLayersVisible = visibleIds === null || visibleIds.length === allIds.length
+  const allSubcategoriesVisible = data.every((record) => {
+    const subcategory = getSubcategory(record.geojson)
+    const selected = visibleSubcategories[record.filename]
+    return !subcategory || selected === undefined || selected.length === subcategory.options.length
+  })
+  const allVisible = allLayersVisible && allSubcategoriesVisible
 
   return (
     <main className="relative h-[100svh] w-full overflow-hidden bg-[#dce6e3]">
@@ -132,11 +208,13 @@ export function MapPage({ data, error }: { data: GeoRecord[]; error: string | nu
         {data.map((record, index) => {
           if (visibleIds !== null && !visibleIds.includes(record.filename)) return null
           const color = LAYER_COLORS[index % LAYER_COLORS.length]
-          const title = `Data ${record.filename.slice(0, 8)}`
+          const title = getGeoDataName(record.geojson, `Lapisan ${index + 1}`)
+          const features = getVisibleFeatures(record.geojson, visibleSubcategories[record.filename])
+          const filteredGeojson: GeoData = { ...record.geojson, features }
           return (
             <GeoJSON
-              key={record.filename}
-              data={record.geojson}
+              key={`${record.filename}:${JSON.stringify(visibleSubcategories[record.filename] ?? null)}`}
+              data={filteredGeojson}
               style={() => ({
                 color,
                 weight: 1.6,
@@ -204,7 +282,14 @@ export function MapPage({ data, error }: { data: GeoRecord[]; error: string | nu
           </div>
           <button
             type="button"
-            onClick={() => setVisibleIds(allVisible ? [] : null)}
+            onClick={() => {
+              if (allVisible) {
+                setVisibleIds([])
+              } else {
+                setVisibleIds(null)
+                setVisibleSubcategories({})
+              }
+            }}
             className="text-[10px] font-semibold text-[#567a77] hover:text-[#24565B]"
           >
             {allVisible ? 'Matikan semua' : 'Aktifkan semua'}
@@ -214,22 +299,63 @@ export function MapPage({ data, error }: { data: GeoRecord[]; error: string | nu
           {data.map((record, index) => {
             const active = visibleIds === null || visibleIds.includes(record.filename)
             const color = LAYER_COLORS[index % LAYER_COLORS.length]
+            const subcategory = getSubcategory(record.geojson)
+            const selectedSubcategories = visibleSubcategories[record.filename]
+              ?? subcategory?.options.map(({ value }) => value)
+              ?? []
+            const subcategoryValues = subcategory?.options.map(({ value }) => value) ?? []
+            const expanded = expandedLayers.includes(record.filename)
+            const features = getVisibleFeatures(record.geojson, visibleSubcategories[record.filename])
             return (
-              <label key={record.filename} className="flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 hover:bg-[#f2f6f3]">
-                <input
-                  type="checkbox"
-                  checked={active}
-                  onChange={() => toggleLayer(record.filename)}
-                  className="h-4 w-4 accent-[#24565B]"
-                />
-                <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: color }} />
-                <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-[#355b5c]">
-                  {record.filename}
-                </span>
-                <span className="text-[10px] tabular-nums text-[#819490]">
-                  {formatNumber(record.geojson.features.length)}
-                </span>
-              </label>
+              <div key={record.filename}>
+                <div className="flex items-center rounded-lg hover:bg-[#f2f6f3]">
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-2.5 py-2">
+                    <input
+                      type="checkbox"
+                      checked={active}
+                      onChange={() => toggleLayer(record.filename)}
+                      className="h-4 w-4 shrink-0 accent-[#24565B]"
+                    />
+                    <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+                    <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-[#355b5c]">
+                      {getGeoDataName(record.geojson, `Lapisan ${index + 1}`)}
+                    </span>
+                    <span className="text-[10px] tabular-nums text-[#819490]">
+                      {formatNumber(features.length)}
+                    </span>
+                  </label>
+                  {subcategory && (
+                    <button
+                      type="button"
+                      aria-label={`${expanded ? 'Tutup' : 'Buka'} turunan ${getGeoDataName(record.geojson, `Lapisan ${index + 1}`)}`}
+                      aria-expanded={expanded}
+                      onClick={() => toggleExpanded(record.filename)}
+                      className="mr-1 rounded-md p-1.5 text-[#567a77] transition-colors hover:bg-white"
+                    >
+                      <Icon name="chevron" size={15} className={`transition-transform ${expanded ? 'rotate-90' : ''}`} />
+                    </button>
+                  )}
+                </div>
+                {subcategory && expanded && (
+                  <div className="mb-1 ml-7 border-l border-[#dce7e2] pl-2">
+                    <p className="px-2 py-1 text-[9px] font-semibold uppercase tracking-wide text-[#819490]">
+                      {subcategory.label}
+                    </p>
+                    {subcategory.options.map(({ value, count }) => (
+                      <label key={value} className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-[10px] text-[#456766] hover:bg-[#f2f6f3]">
+                        <input
+                          type="checkbox"
+                          checked={selectedSubcategories.includes(value)}
+                          onChange={() => toggleSubcategory(record.filename, value, subcategoryValues)}
+                          className="h-3.5 w-3.5 shrink-0 accent-[#24565B]"
+                        />
+                        <span className="min-w-0 flex-1 truncate">{value}</span>
+                        <span className="tabular-nums text-[#819490]">{formatNumber(count)}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
             )
           })}
           {data.length === 0 && !error && (

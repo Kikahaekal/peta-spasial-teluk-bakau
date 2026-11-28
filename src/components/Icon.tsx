@@ -6,6 +6,7 @@ export type IconName =
   | 'close'
   | 'compass'
   | 'chevron'
+  | 'edit'
   | 'facility'
   | 'fish'
   | 'layers'
@@ -16,6 +17,7 @@ export type IconName =
   | 'road'
   | 'search'
   | 'target'
+  | 'trash'
   | 'tourism'
   | 'water'
 
@@ -35,6 +37,12 @@ const ICONS: Record<IconName, ReactNode> = {
     </>
   ),
   chevron: <path d="m9 18 6-6-6-6" />,
+  edit: (
+    <>
+      <path d="m15 5 4 4" />
+      <path d="M4 20h4l11-11a2.1 2.1 0 0 0-4-4L4 16v4Z" />
+    </>
+  ),
   facility: (
     <>
       <path d="M3 21h18M5 21V8l7-5 7 5v13M9 21v-6h6v6" />
@@ -83,6 +91,12 @@ const ICONS: Record<IconName, ReactNode> = {
       <circle cx="12" cy="12" r="10" />
       <circle cx="12" cy="12" r="6" />
       <circle cx="12" cy="12" r="2" />
+    </>
+  ),
+  trash: (
+    <>
+      <path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6" />
+      <path d="M10 11v5M14 11v5" />
     </>
   ),
   tourism: (
